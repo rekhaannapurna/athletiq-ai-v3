@@ -1,0 +1,37 @@
+# Environment & secrets (never commit .env files)
+.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+!**/.env.example
+.env - Copy.example
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/*.tsbuildinfo
+
+# Backend
+backend/target/
+backend/storage/
+
+# Python AI service
+ai-service/.venv/
+.venv/
+venv/
+__pycache__/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+**/.pytest_cache/
+
+# OS, IDE & tooling
+.DS_Store
+Thumbs.db
+*.log
+.idea/
+*.iml
+.vscode/
+.vercel
+**/.vercel

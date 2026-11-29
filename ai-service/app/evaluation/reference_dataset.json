@@ -1,0 +1,46 @@
+{
+  "dataset_name": "ATHLETIQ Reference Geometric & Pose Coordinate Validation Set v1.0",
+  "description": "Manually labelled reference coordinate triplets and synthetic pose frames with known analytical ground-truth joint angles for verifying vector geometry and MediaPipe pipeline execution.",
+  "coordinate_angle_cases": [
+    {
+      "case_id": "REF_90_RIGHT_ANGLE",
+      "description": "Orthogonal segments forming exact 90.0 degree knee angle",
+      "a": [0.4, 0.3],
+      "b": [0.4, 0.6],
+      "c": [0.7, 0.6],
+      "expected_angle_deg": 90.0
+    },
+    {
+      "case_id": "REF_180_STRAIGHT",
+      "description": "Collinear segments forming exact 180.0 degree full extension",
+      "a": [0.5, 0.2],
+      "b": [0.5, 0.5],
+      "c": [0.5, 0.8],
+      "expected_angle_deg": 180.0
+    },
+    {
+      "case_id": "REF_135_OBTUSE",
+      "description": "Typical braced cricket front-knee angle of 135.0 degrees",
+      "a": [0.5, 0.3],
+      "b": [0.5, 0.6],
+      "c": [0.712132, 0.812132],
+      "expected_angle_deg": 135.0
+    },
+    {
+      "case_id": "REF_45_ACUTE",
+      "description": "Acute elbow bend of 45.0 degrees during backlift",
+      "a": [0.5, 0.3],
+      "b": [0.5, 0.6],
+      "c": [0.712132, 0.387868],
+      "expected_angle_deg": 45.0
+    },
+    {
+      "case_id": "REF_60_EQUILATERAL",
+      "description": "Equilateral triangle vertex of 60.0 degrees",
+      "a": [0.0, 0.0],
+      "b": [1.0, 0.0],
+      "c": [0.5, 0.8660254],
+      "expected_angle_deg": 60.0
+    }
+  ]
+}
