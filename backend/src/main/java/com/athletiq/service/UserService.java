@@ -13,8 +13,6 @@ import com.athletiq.security.AccessGuard;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -28,19 +26,22 @@ public class UserService {
     private final AthleteProfileRepository athleteProfileRepository;
     private final CoachProfileRepository coachProfileRepository;
     private final VideoRepository videoRepository;
+    private final StorageService storageService;
 
     public UserService(
             AccessGuard accessGuard,
             UserRepository userRepository,
             AthleteProfileRepository athleteProfileRepository,
             CoachProfileRepository coachProfileRepository,
-            VideoRepository videoRepository
+            VideoRepository videoRepository,
+            StorageService storageService
     ) {
         this.accessGuard = accessGuard;
         this.userRepository = userRepository;
         this.athleteProfileRepository = athleteProfileRepository;
         this.coachProfileRepository = coachProfileRepository;
         this.videoRepository = videoRepository;
+        this.storageService = storageService;
     }
 
     public Map<String, Object> getProfile() {
@@ -107,10 +108,7 @@ public class UserService {
         AthleteProfile ap = accessGuard.currentAthlete();
         List<Video> videos = videoRepository.findByAthlete_AthleteIdOrderByUploadedAtDesc(ap.getAthleteId());
         for (Video v : videos) {
-            try {
-                if (v.getFilePath() != null) Files.deleteIfExists(Path.of(v.getFilePath()));
-                if (v.getAnnotatedFilePath() != null) Files.deleteIfExists(Path.of(v.getAnnotatedFilePath()));
-            } catch (Exception ignored) {}
+            storageService.deleteVideoAssets(v);
         }
         videoRepository.deleteAll(videos);
         return Map.of("deletedVideos", videos.size(), "message", "All your personal videos and associated analysis records have been deleted.");

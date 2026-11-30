@@ -5,7 +5,8 @@ from pydantic import BaseModel, Field
 
 
 class CameraPrecheckRequest(BaseModel):
-    video_path: str
+    video_path: Optional[str] = None
+    video_url: Optional[str] = None
     sample_frames: int = Field(default=12, ge=3, le=40)
 
 
@@ -34,8 +35,11 @@ class CameraPrecheckResponse(BaseModel):
 
 class AnalyzeVideoRequest(BaseModel):
     analysis_id: int
-    video_path: str
-    annotated_output_path: str
+    video_path: Optional[str] = None
+    video_url: Optional[str] = None
+    annotated_output_path: Optional[str] = None
+    annotated_upload_url: Optional[str] = None
+    annotated_output_key: Optional[str] = None
     sport: str = "Cricket"
     activity: str = "Cricket Batting"
     dominant_hand: str = "RIGHT"

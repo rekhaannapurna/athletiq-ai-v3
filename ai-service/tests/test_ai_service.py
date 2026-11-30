@@ -220,3 +220,76 @@ def test_recovery_strain_indicators_non_diagnostic():
     assert res["overall_strain_level"] == "ELEVATED"
     assert len(res["recovery_guidance"]) >= 1
     assert "not a medical diagnosis" in res["disclaimer"].lower()
+
+
+def test_internal_secret_guard_and_health_open(monkeypatch):
+    client = TestClient(app)
+    monkeypatch.setenv("AI_SERVICE_SHARED_SECRET", "top-secret-test-key")
+    assert client.get("/health").status_code == 200
+    assert client.get("/api/v1/health").status_code == 200
+
+    unauth = client.post("/api/v1/camera/precheck", json={"video_path": "missing.mp4"})
+    assert unauth.status_code == 401
+
+    wrong = client.post(
+        "/api/v1/camera/precheck",
+        headers={"X-Internal-Secret": "wrong"},
+        json={"video_path": "missing.mp4"},
+    )
+    assert wrong.status_code == 401
+
+
+def test_presigned_url_analyze_roundtrip(tmp_path: Path, monkeypatch):
+    import app.main as main_mod
+
+    src_video = Path(_create_test_video(tmp_path / "cloud_src.mp4", frames=12))
+    video_bytes = src_video.read_bytes()
+    uploaded: dict[str, bytes] = {}
+
+    class _MockStreamResp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def raise_for_status(self):
+            return None
+
+        def iter_bytes(self, chunk_size=65536):
+            yield video_bytes
+
+    class _MockPutResp:
+        def raise_for_status(self):
+            return None
+
+    monkeypatch.setattr(main_mod.httpx, "stream", lambda *a, **kw: _MockStreamResp())
+
+    def fake_put(url, content=None, headers=None, timeout=None):
+        uploaded["url"] = url
+        uploaded["bytes"] = content
+        uploaded["content_type"] = (headers or {}).get("Content-Type")
+        return _MockPutResp()
+
+    monkeypatch.setattr(main_mod.httpx, "put", fake_put)
+
+    client = TestClient(app)
+    resp = client.post(
+        "/api/v1/analyze",
+        json={
+            "analysis_id": 202,
+            "video_url": "https://r2.example.com/videos/clip.mp4?X-Amz-Signature=abc",
+            "annotated_upload_url": "https://r2.example.com/annotated/out.mp4?X-Amz-Signature=xyz",
+            "annotated_output_key": "annotated/annotated_202_1.mp4",
+            "sport": "Cricket",
+            "activity": "Cricket Batting",
+            "sample_step": 2,
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "COMPLETED"
+    assert body["annotated_video_path"] == "annotated/annotated_202_1.mp4"
+    assert uploaded["url"].startswith("https://r2.example.com/annotated/out.mp4")
+    assert uploaded["content_type"] == "video/mp4"
+    assert len(uploaded["bytes"]) > 500

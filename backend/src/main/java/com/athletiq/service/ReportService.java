@@ -21,25 +21,38 @@ public class ReportService {
     private final RecommendationRepository recommendationRepository;
     private final CoachVerificationRepository verificationRepository;
     private final CoachFeedbackRepository feedbackRepository;
+    private final StorageService storageService;
+    private final VideoRepository videoRepository;
 
     public ReportService(
             AnalysisService analysisService,
             PerformanceMetricRepository metricRepository,
             RecommendationRepository recommendationRepository,
             CoachVerificationRepository verificationRepository,
-            CoachFeedbackRepository feedbackRepository
+            CoachFeedbackRepository feedbackRepository,
+            StorageService storageService,
+            VideoRepository videoRepository
     ) {
         this.analysisService = analysisService;
         this.metricRepository = metricRepository;
         this.recommendationRepository = recommendationRepository;
         this.verificationRepository = verificationRepository;
         this.feedbackRepository = feedbackRepository;
+        this.storageService = storageService;
+        this.videoRepository = videoRepository;
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public byte[] generateAnalysisPdf(Long analysisId) {
         Analysis a = analysisService.getAuthorizedAnalysis(analysisId);
-        AthleteProfile athlete = a.getVideo().getAthlete();
+        Video video = a.getVideo();
+        if (storageService.isStoredInS3(video) && video.getReportObjectKey() != null && !video.getReportObjectKey().isBlank()) {
+            var cached = storageService.getBytes(video.getReportObjectKey());
+            if (cached.isPresent()) {
+                return cached.get();
+            }
+        }
+        AthleteProfile athlete = video.getAthlete();
         List<PerformanceMetric> metrics = metricRepository.findByAnalysis_AnalysisId(analysisId);
         List<Recommendation> observations = recommendationRepository.findByAnalysis_AnalysisId(analysisId);
         List<CoachVerification> verifications = verificationRepository.findByAnalysis_AnalysisIdOrderByVerifiedAtDesc(analysisId);
@@ -113,7 +126,18 @@ public class ReportService {
             }
 
             doc.close();
-            return baos.toByteArray();
+            byte[] pdfBytes = baos.toByteArray();
+            if (storageService.isStoredInS3(video)) {
+                try {
+                    String reportKey = "reports/analysis_" + analysisId + "_" + video.getVideoId() + ".pdf";
+                    storageService.putBytes(reportKey, pdfBytes, "application/pdf");
+                    video.setReportObjectKey(reportKey);
+                    videoRepository.save(video);
+                } catch (Exception ignored) {
+                    // Return freshly generated PDF even if archive upload is temporarily unavailable
+                }
+            }
+            return pdfBytes;
         } catch (Exception ex) {
             throw new RuntimeException("Failed to generate PDF report", ex);
         }

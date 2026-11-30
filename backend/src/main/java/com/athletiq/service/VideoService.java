@@ -8,7 +8,6 @@ import com.athletiq.repository.VideoRepository;
 import com.athletiq.security.AccessGuard;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
@@ -18,7 +17,7 @@ import org.springframework.web.multipart.MultipartFile;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.*;
 
@@ -27,7 +26,7 @@ public class VideoService {
 
     private static final Set<String> ALLOWED_EXTENSIONS = Set.of("mp4", "mov");
 
-    private final Path videoDir;
+    private final StorageService storageService;
     private final VideoRepository videoRepository;
     private final AthleteProfileRepository athleteProfileRepository;
     private final AccessGuard accessGuard;
@@ -36,7 +35,7 @@ public class VideoService {
     private final ObjectMapper objectMapper;
 
     public VideoService(
-            @Value("${athletiq.storage.video-dir}") String videoDirPath,
+            StorageService storageService,
             VideoRepository videoRepository,
             AthleteProfileRepository athleteProfileRepository,
             AccessGuard accessGuard,
@@ -44,18 +43,13 @@ public class VideoService {
             NotificationService notificationService,
             ObjectMapper objectMapper
     ) {
-        this.videoDir = Path.of(videoDirPath).toAbsolutePath().normalize();
+        this.storageService = storageService;
         this.videoRepository = videoRepository;
         this.athleteProfileRepository = athleteProfileRepository;
         this.accessGuard = accessGuard;
         this.aiClientService = aiClientService;
         this.notificationService = notificationService;
         this.objectMapper = objectMapper;
-        try {
-            Files.createDirectories(this.videoDir);
-        } catch (Exception e) {
-            throw new IllegalStateException("Cannot create video storage directory", e);
-        }
     }
 
     @Transactional
@@ -80,26 +74,27 @@ public class VideoService {
             athleteProfileRepository.save(athlete);
         }
 
-        String safeStoredName = "ath_" + athlete.getAthleteId() + "_" + UUID.randomUUID() + "." + ext;
-        Path target = videoDir.resolve(safeStoredName);
-
-        try {
-            Files.copy(file.getInputStream(), target, StandardCopyOption.REPLACE_EXISTING);
-        } catch (Exception ex) {
-            throw new ApiException(500, "Failed to store uploaded video.");
-        }
+        StorageService.StoredVideo stored = storageService.storeUploadedVideo(athlete.getAthleteId(), ext, file);
 
         Video video = new Video();
         video.setAthlete(athlete);
         video.setFileName(originalName);
-        video.setFilePath(target.toString());
+        video.setFilePath(stored.filePath());
+        video.setStorageProvider(stored.provider());
+        video.setStorageBucket(stored.bucket());
+        video.setObjectKey(stored.objectKey());
         video.setFileSize(file.getSize());
         video.setUploadStatus("UPLOADED");
 
         // Run Smart Camera Setup Assistant precheck when AI service is reachable
         JsonNode precheck = null;
         try {
-            precheck = aiClientService.precheckCamera(target.toString());
+            if ("S3".equalsIgnoreCase(stored.provider())) {
+                String signedUrl = storageService.presignGetUrl(stored.objectKey(), Duration.ofMinutes(15));
+                precheck = aiClientService.precheckCamera(signedUrl, true);
+            } else {
+                precheck = aiClientService.precheckCamera(stored.filePath(), false);
+            }
             video.setResolutionWidth(precheck.path("width").asInt());
             video.setResolutionHeight(precheck.path("height").asInt());
             video.setFps(BigDecimal.valueOf(precheck.path("fps").asDouble()));
@@ -125,7 +120,13 @@ public class VideoService {
 
     public Map<String, Object> runCameraPrecheck(Long videoId) {
         Video v = getAuthorizedVideo(videoId);
-        JsonNode precheck = aiClientService.precheckCamera(v.getFilePath());
+        JsonNode precheck;
+        if (storageService.isStoredInS3(v)) {
+            String signedUrl = storageService.presignGetUrl(storageService.resolveVideoKey(v), Duration.ofMinutes(15));
+            precheck = aiClientService.precheckCamera(signedUrl, true);
+        } else {
+            precheck = aiClientService.precheckCamera(v.getFilePath(), false);
+        }
         try {
             v.setResolutionWidth(precheck.path("width").asInt());
             v.setResolutionHeight(precheck.path("height").asInt());
@@ -152,6 +153,18 @@ public class VideoService {
         return toVideoDto(v, null);
     }
 
+    public Optional<String> getPresignedPlaybackUrl(Long videoId, boolean annotated) {
+        Video v = getAuthorizedVideo(videoId);
+        if (!storageService.isStoredInS3(v)) {
+            return Optional.empty();
+        }
+        String key = annotated ? storageService.resolveAnnotatedKey(v) : storageService.resolveVideoKey(v);
+        if (key == null || key.isBlank() || !storageService.s3ObjectExists(key)) {
+            throw new ApiException(404, annotated ? "Annotated video not yet generated." : "Video file not found.");
+        }
+        return Optional.of(storageService.presignGetUrl(key, Duration.ofMinutes(5)));
+    }
+
     public Resource loadVideoResource(Long videoId, boolean annotated) {
         Video v = getAuthorizedVideo(videoId);
         String p = annotated ? v.getAnnotatedFilePath() : v.getFilePath();
@@ -169,10 +182,7 @@ public class VideoService {
         if ("COACH".equals(user.getRole())) {
             throw new ApiException(403, "Coaches cannot delete athlete videos.");
         }
-        try {
-            if (v.getFilePath() != null) Files.deleteIfExists(Path.of(v.getFilePath()));
-            if (v.getAnnotatedFilePath() != null) Files.deleteIfExists(Path.of(v.getAnnotatedFilePath()));
-        } catch (Exception ignored) {}
+        storageService.deleteVideoAssets(v);
         videoRepository.delete(v);
         return Map.of("deletedVideoId", videoId, "message", "Video and associated analyses deleted.");
     }

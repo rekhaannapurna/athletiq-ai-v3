@@ -18,9 +18,14 @@ public class AiClientService {
 
     public AiClientService(
             RestClient.Builder builder,
-            @Value("${athletiq.ai-service.base-url}") String aiBaseUrl
+            @Value("${athletiq.ai-service.base-url}") String aiBaseUrl,
+            @Value("${athletiq.ai-service.shared-secret:}") String sharedSecret
     ) {
-        this.restClient = builder.baseUrl(aiBaseUrl).build();
+        RestClient.Builder configured = builder.baseUrl(aiBaseUrl);
+        if (sharedSecret != null && !sharedSecret.isBlank()) {
+            configured.defaultHeader("X-Internal-Secret", sharedSecret.trim());
+        }
+        this.restClient = configured.build();
     }
 
     public JsonNode health() {
@@ -31,12 +36,19 @@ public class AiClientService {
     }
 
     public JsonNode precheckCamera(String videoPath) {
+        return precheckCamera(videoPath, false);
+    }
+
+    public JsonNode precheckCamera(String videoSource, boolean isUrl) {
+        Map<String, Object> payload = isUrl
+                ? Map.of("video_url", videoSource, "sample_frames", 10)
+                : Map.of("video_path", videoSource, "sample_frames", 10);
         try {
             return restClient.post()
                     .uri("/api/v1/camera/precheck")
                     .contentType(MediaType.APPLICATION_JSON)
                     .accept(MediaType.APPLICATION_JSON)
-                    .body(Map.of("video_path", videoPath, "sample_frames", 10))
+                    .body(payload)
                     .retrieve()
                     .body(JsonNode.class);
         } catch (RestClientResponseException ex) {

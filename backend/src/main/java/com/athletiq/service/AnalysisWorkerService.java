@@ -14,8 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.*;
 
@@ -24,7 +23,7 @@ public class AnalysisWorkerService {
 
     private static final Logger log = LoggerFactory.getLogger(AnalysisWorkerService.class);
 
-    private final Path annotatedDir;
+    private final StorageService storageService;
     private final TransactionTemplate transactionTemplate;
     private final AnalysisRepository analysisRepository;
     private final VideoRepository videoRepository;
@@ -41,7 +40,7 @@ public class AnalysisWorkerService {
     private final ObjectMapper objectMapper;
 
     public AnalysisWorkerService(
-            @Value("${athletiq.storage.annotated-dir}") String annotatedDirPath,
+            StorageService storageService,
             AnalysisRepository analysisRepository,
             VideoRepository videoRepository,
             PoseMeasurementRepository poseMeasurementRepository,
@@ -57,7 +56,7 @@ public class AnalysisWorkerService {
             ObjectMapper objectMapper,
             PlatformTransactionManager transactionManager
     ) {
-        this.annotatedDir = Path.of(annotatedDirPath).toAbsolutePath().normalize();
+        this.storageService = storageService;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.analysisRepository = analysisRepository;
         this.videoRepository = videoRepository;
@@ -72,11 +71,6 @@ public class AnalysisWorkerService {
         this.movementDnaService = movementDnaService;
         this.notificationService = notificationService;
         this.objectMapper = objectMapper;
-        try {
-            Files.createDirectories(this.annotatedDir);
-        } catch (Exception e) {
-            throw new IllegalStateException("Cannot create annotated video storage directory", e);
-        }
     }
 
     @Async("analysisExecutor")
@@ -134,11 +128,23 @@ public class AnalysisWorkerService {
             ));
         }
 
-        String annotatedPath = annotatedDir.resolve("annotated_" + analysisId + "_" + video.getVideoId() + ".mp4").toString();
+        boolean useS3 = storageService.isStoredInS3(video);
+        String annotatedKey = "annotated/annotated_" + analysisId + "_" + video.getVideoId() + ".mp4";
+        String localAnnotatedPath = storageService.getAnnotatedDir()
+                .resolve("annotated_" + analysisId + "_" + video.getVideoId() + ".mp4")
+                .toString();
+
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("analysis_id", analysisId);
-        payload.put("video_path", video.getFilePath());
-        payload.put("annotated_output_path", annotatedPath);
+        if (useS3) {
+            String sourceKey = storageService.resolveVideoKey(video);
+            payload.put("video_url", storageService.presignGetUrl(sourceKey, Duration.ofMinutes(20)));
+            payload.put("annotated_upload_url", storageService.presignPutUrl(annotatedKey, "video/mp4", Duration.ofMinutes(20)));
+            payload.put("annotated_output_key", annotatedKey);
+        } else {
+            payload.put("video_path", video.getFilePath());
+            payload.put("annotated_output_path", localAnnotatedPath);
+        }
         payload.put("sport", activity.getSport().getSportName());
         payload.put("activity", activity.getActivityName());
         payload.put("dominant_hand", athlete.getDominantHand() != null ? athlete.getDominantHand() : "RIGHT");
@@ -147,7 +153,7 @@ public class AnalysisWorkerService {
 
         JsonNode result = aiClientService.analyzeVideo(payload);
 
-        // Update video metadata & annotated path
+        // Update video metadata & annotated path/object key
         JsonNode vm = result.path("video_metadata");
         if (!vm.isMissingNode()) {
             video.setResolutionWidth(vm.path("width").asInt());
@@ -157,7 +163,13 @@ public class AnalysisWorkerService {
             video.setOrientation(vm.path("orientation").asText());
             video.setCameraAngle(vm.path("camera_angle").asText());
         }
-        if (result.hasNonNull("annotated_video_path")) {
+        if (useS3) {
+            String storedAnnotatedKey = result.hasNonNull("annotated_video_path")
+                    ? result.get("annotated_video_path").asText()
+                    : annotatedKey;
+            video.setAnnotatedObjectKey(storedAnnotatedKey);
+            video.setAnnotatedFilePath(storedAnnotatedKey);
+        } else if (result.hasNonNull("annotated_video_path")) {
             video.setAnnotatedFilePath(result.get("annotated_video_path").asText());
         }
         if (result.has("camera_quality")) {

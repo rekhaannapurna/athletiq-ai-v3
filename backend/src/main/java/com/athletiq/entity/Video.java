@@ -52,12 +52,28 @@ public class Video {
     @Column(name = "upload_status", nullable = false, length = 30)
     private String uploadStatus;
 
+    @Column(name = "storage_provider", nullable = false, length = 20)
+    private String storageProvider = "LOCAL";
+
+    @Column(name = "storage_bucket", length = 120)
+    private String storageBucket;
+
+    @Column(name = "object_key", length = 500)
+    private String objectKey;
+
+    @Column(name = "annotated_object_key", length = 500)
+    private String annotatedObjectKey;
+
+    @Column(name = "report_object_key", length = 500)
+    private String reportObjectKey;
+
     @Column(name = "uploaded_at", nullable = false)
     private LocalDateTime uploadedAt;
 
     @PrePersist
     public void prePersist() {
         if (uploadedAt == null) uploadedAt = LocalDateTime.now();
+        if (storageProvider == null || storageProvider.isBlank()) storageProvider = "LOCAL";
     }
 
     public Long getVideoId() { return videoId; }
@@ -88,6 +104,16 @@ public class Video {
     public void setCameraQualityJson(String cameraQualityJson) { this.cameraQualityJson = cameraQualityJson; }
     public String getUploadStatus() { return uploadStatus; }
     public void setUploadStatus(String uploadStatus) { this.uploadStatus = uploadStatus; }
+    public String getStorageProvider() { return storageProvider; }
+    public void setStorageProvider(String storageProvider) { this.storageProvider = storageProvider; }
+    public String getStorageBucket() { return storageBucket; }
+    public void setStorageBucket(String storageBucket) { this.storageBucket = storageBucket; }
+    public String getObjectKey() { return objectKey; }
+    public void setObjectKey(String objectKey) { this.objectKey = objectKey; }
+    public String getAnnotatedObjectKey() { return annotatedObjectKey; }
+    public void setAnnotatedObjectKey(String annotatedObjectKey) { this.annotatedObjectKey = annotatedObjectKey; }
+    public String getReportObjectKey() { return reportObjectKey; }
+    public void setReportObjectKey(String reportObjectKey) { this.reportObjectKey = reportObjectKey; }
     public LocalDateTime getUploadedAt() { return uploadedAt; }
     public void setUploadedAt(LocalDateTime uploadedAt) { this.uploadedAt = uploadedAt; }
 }

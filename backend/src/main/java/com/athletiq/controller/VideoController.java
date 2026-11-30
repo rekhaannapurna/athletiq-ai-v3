@@ -10,6 +10,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 @RestController
 @RequestMapping("/api/videos")
@@ -44,11 +45,37 @@ public class VideoController {
         return ResponseEntity.ok(videoService.getVideoDetails(videoId));
     }
 
+    @GetMapping("/{videoId}/playback-url")
+    public ResponseEntity<Map<String, Object>> playbackUrl(
+            @PathVariable Long videoId,
+            @RequestParam(defaultValue = "false") boolean annotated
+    ) {
+        Optional<String> presigned = videoService.getPresignedPlaybackUrl(videoId, annotated);
+        return presigned
+                .<ResponseEntity<Map<String, Object>>>map(url -> ResponseEntity.ok(Map.of(
+                        "url", url,
+                        "storageProvider", "S3",
+                        "expiresInSeconds", 300
+                )))
+                .orElseGet(() -> ResponseEntity.ok(Map.of(
+                        "url", "/api/videos/" + videoId + "/stream?annotated=" + annotated,
+                        "storageProvider", "LOCAL",
+                        "expiresInSeconds", 0
+                )));
+    }
+
     @GetMapping("/{videoId}/stream")
     public ResponseEntity<Resource> streamVideo(
             @PathVariable Long videoId,
             @RequestParam(defaultValue = "false") boolean annotated
     ) {
+        Optional<String> presigned = videoService.getPresignedPlaybackUrl(videoId, annotated);
+        if (presigned.isPresent()) {
+            return ResponseEntity.status(302)
+                    .header(HttpHeaders.LOCATION, presigned.get())
+                    .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
+                    .build();
+        }
         Resource res = videoService.loadVideoResource(videoId, annotated);
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_TYPE, "video/mp4")
